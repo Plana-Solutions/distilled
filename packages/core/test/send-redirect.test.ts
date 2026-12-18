@@ -93,6 +93,7 @@ const send = (
   layer: Layer.Layer<HttpClient.HttpClient>,
   request: HttpClientRequest.HttpClientRequest,
   init?: RequestInit,
+  rejectRedirects = false,
 ) => {
   seenA = [];
   seenB = [];
@@ -106,7 +107,8 @@ const send = (
     init === undefined
       ? program
       : program.pipe(Effect.provideService(FetchHttpClient.RequestInit, init));
-  return Effect.runPromise(withInit.pipe(Effect.provide(layer)));
+  const operation = rejectRedirects ? Send.rejectRedirects(withInit) : withInit;
+  return Effect.runPromise(operation.pipe(Effect.provide(layer)));
 };
 
 const clients: ReadonlyArray<readonly [string, Layer.Layer<HttpClient.HttpClient>]> = [
@@ -174,6 +176,17 @@ describe.each(clients)("%s client", (_, layer) => {
     expect(seenB[0]!.method).toBe("PUT");
     expect(seenB[0]!.body).toBe("payload");
     expect(seenB[0]!.headers["x-api-key"]).toBeUndefined();
+  });
+
+  test("rejectRedirects prevents a POST replay even with fetch set to follow", async () => {
+    const request = HttpClientRequest.post(`${originA}/cross?status=307`).pipe(
+      HttpClientRequest.bodyText("private"),
+    );
+    await expect(send(layer, request, { redirect: "follow" }, true)).rejects.toMatchObject({
+      reason: { _tag: "StatusCodeError", response: { status: 307 } },
+    });
+    expect(seenA).toHaveLength(1);
+    expect(seenB).toHaveLength(0);
   });
 
   test("a 307 with a spent stream body is the response", async () => {
